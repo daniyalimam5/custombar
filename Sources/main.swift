@@ -2,13 +2,14 @@
 
 import Cocoa
 
-private let exitID = NSTouchBarItem.Identifier("custombar.exit")
-private let tickerID = NSTouchBarItem.Identifier("custombar.ticker")
+private let barID = NSTouchBarItem.Identifier("custombar.bar")
 
 final class AppDelegate: NSObject, NSApplicationDelegate, NSTouchBarDelegate, NSMenuDelegate {
     private let bar = NSTouchBar()
-    private lazy var host = TickerHost()
-    private lazy var settingsWindow = SettingsWindow { [weak self] in self?.host.reload() }
+    private lazy var host: BarHost = BarHost(
+        onExit: { [weak self] in self?.hideTicker() },
+        onPick: { [weak self] in self?.settingsWindow.model.choose($0) })   // keeps the window in step
+    private lazy var settingsWindow: SettingsWindow = SettingsWindow { [weak self] in self?.host.reload() }
     private let statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
     private let loginItem = NSMenuItem(title: "Start at Login", action: #selector(toggleLogin), keyEquivalent: "")
 
@@ -23,7 +24,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTouchBarDelegate, NS
             return
         }
         bar.delegate = self
-        bar.defaultItemIdentifiers = [exitID, tickerID]
+        bar.defaultItemIdentifiers = [barID]
         buildMenus()
         TouchBarPresenter.installTrayButton(target: self, action: #selector(showTicker))
 
@@ -31,6 +32,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTouchBarDelegate, NS
         let center = DistributedNotificationCenter.default()
         center.addObserver(self, selector: #selector(showTicker), name: Signal.show, object: nil)
         center.addObserver(self, selector: #selector(hideTicker), name: Signal.hide, object: nil)
+        center.addObserver(self, selector: #selector(openThemes), name: Signal.themes, object: nil)
 
         showTicker()
         if !TickerSettings.isSetUp { settingsWindow.present() }
@@ -85,21 +87,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTouchBarDelegate, NS
 
     @objc private func showTicker() { TouchBarPresenter.show(bar) }
     @objc private func hideTicker() { TouchBarPresenter.hide(bar) }
+    @objc private func openThemes() { host.togglePicker() }
 
     func touchBar(_ touchBar: NSTouchBar, makeItemForIdentifier identifier: NSTouchBarItem.Identifier) -> NSTouchBarItem? {
+        guard identifier == barID else { return nil }
         let item = NSCustomTouchBarItem(identifier: identifier)
-        switch identifier {
-        case exitID:
-            let icon = NSImage(systemSymbolName: "xmark.circle.fill", accessibilityDescription: "Exit")!
-            let button = NSButton(title: "Exit", image: icon, target: self, action: #selector(hideTicker))
-            button.imagePosition = .imageLeading
-            button.widthAnchor.constraint(equalToConstant: 76).isActive = true
-            item.view = button
-        case tickerID:
-            item.view = host
-        default:
-            return nil
-        }
+        item.view = host
         return item
     }
 }

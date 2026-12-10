@@ -12,6 +12,7 @@ enum Signal {
     static let show = Notification.Name("custombar.show")
     static let hide = Notification.Name("custombar.hide")
     static let boost = Notification.Name("custombar.boost")
+    static let themes = Notification.Name("custombar.themes")
 }
 
 struct TickerLine: Equatable {
@@ -27,6 +28,10 @@ struct TickerSettings: Equatable {
     var effects: Bool      // everything that moves apart from the scrolling
     var usesColor: Bool
     var speed: Double      // points per second
+    var exitTitle: String  // empty means icon only
+    var exitIcon: String   // SF Symbol name
+    var exitOnRight: Bool
+    var showThemeButton: Bool
 
     static let speedRange = 30.0...150.0
     static let lineCount = 3
@@ -42,6 +47,16 @@ struct TickerSettings: Equatable {
         ("Plane", "airplane"), ("Coffee", "cup.and.saucer.fill"), ("Leaf", "leaf.fill"), ("Moon", "moon.fill"),
     ]
 
+    static let exitIcons: [(name: String, symbol: String)] = [
+        ("Cross", "xmark.circle.fill"), ("Plain cross", "xmark"), ("Back", "chevron.left"),
+        ("Return", "arrow.uturn.backward"), ("Leave", "rectangle.portrait.and.arrow.right"), ("Power", "power"),
+        ("Hide", "eye.slash.fill"), ("Stop", "stop.fill"), ("Wave", "hand.wave.fill"),
+        ("Home", "house.fill"), ("Keyboard", "keyboard.fill"), ("Moon", "moon.fill"),
+        ("Paw", "pawprint.fill"), ("Heart", "heart.fill"), ("Star", "star.fill"),
+        ("Flame", "flame.fill"), ("Bolt", "bolt.fill"), ("Flag", "flag.checkered"),
+    ]
+    static let exitTitleLimit = 14
+
     private static let defaults = UserDefaults.standard
 
     static var isSetUp: Bool {
@@ -56,6 +71,7 @@ struct TickerSettings: Equatable {
             "line3Text": "", "line3Icon": "bolt.fill",
             "showClock": true, "showBattery": true, "theme": TickerTheme.classic.rawValue,
             "effects": true, "usesColor": false, "speed": TickerTheme.classic.speed,
+            "exitTitle": "Exit", "exitIcon": "xmark.circle.fill", "exitOnRight": false, "showThemeButton": true,
         ])
         return TickerSettings(
             lines: (1...lineCount).map {
@@ -67,7 +83,12 @@ struct TickerSettings: Equatable {
             theme: TickerTheme(rawValue: defaults.string(forKey: "theme") ?? "") ?? .classic,
             effects: defaults.bool(forKey: "effects"),
             usesColor: defaults.bool(forKey: "usesColor"),
-            speed: min(max(defaults.double(forKey: "speed"), speedRange.lowerBound), speedRange.upperBound))
+            speed: min(max(defaults.double(forKey: "speed"), speedRange.lowerBound), speedRange.upperBound),
+            exitTitle: String((defaults.string(forKey: "exitTitle") ?? "Exit").prefix(exitTitleLimit))
+                .trimmingCharacters(in: .whitespacesAndNewlines),
+            exitIcon: defaults.string(forKey: "exitIcon") ?? "xmark.circle.fill",
+            exitOnRight: defaults.bool(forKey: "exitOnRight"),
+            showThemeButton: defaults.bool(forKey: "showThemeButton"))
     }
 
     func save() {
@@ -82,6 +103,10 @@ struct TickerSettings: Equatable {
         defaults.set(effects, forKey: "effects")
         defaults.set(usesColor, forKey: "usesColor")
         defaults.set(speed, forKey: "speed")
+        defaults.set(exitTitle, forKey: "exitTitle")
+        defaults.set(exitIcon, forKey: "exitIcon")
+        defaults.set(exitOnRight, forKey: "exitOnRight")
+        defaults.set(showThemeButton, forKey: "showThemeButton")
     }
 
     /// Lines with something in them. Never empty, so the ticker always has something to scroll.

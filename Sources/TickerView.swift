@@ -3,8 +3,6 @@
 import Cocoa
 import IOKit.ps
 
-let touchBarTickerWidth: CGFloat = 912     // everything to the right of Exit
-
 // MARK: - Live values
 
 private func currentTimeText() -> String {
@@ -121,7 +119,7 @@ final class TickerView: NSView {
     private var refreshTimer: Timer?
     private var boosted = false
 
-    init(settings: TickerSettings, width: CGFloat = touchBarTickerWidth, startLine: Int? = nil) {
+    init(settings: TickerSettings, width: CGFloat, startLine: Int? = nil) {
         self.settings = settings
         self.width = width
         self.startLine = startLine
@@ -405,24 +403,5 @@ final class TickerView: NSView {
             spark.add(group, forKey: "spark")
             DispatchQueue.main.asyncAfter(deadline: .now() + 1.3) { spark.removeFromSuperlayer() }
         }
-    }
-}
-
-/// Holds the ticker inside the Touch Bar so it can be swapped when settings change.
-final class TickerHost: NSView {
-    init() {
-        super.init(frame: NSRect(x: 0, y: 0, width: touchBarTickerWidth, height: 30))
-        widthAnchor.constraint(equalToConstant: touchBarTickerWidth).isActive = true
-        reload()
-    }
-
-    required init?(coder: NSCoder) { nil }
-
-    func reload() {
-        subviews.forEach { $0.removeFromSuperview() }
-        let ticker = TickerView(settings: .load())
-        ticker.frame = bounds
-        ticker.autoresizingMask = [.height]
-        addSubview(ticker)
     }
 }

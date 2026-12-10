@@ -8,10 +8,14 @@ Pulled along by a rocket, a race car, a capybara or a family of kittens.
 ![All eight themes](docs/themes.png)
 
 - **Eight themes:** Classic, Space, Race car, Capybara, Ocean, Hacker, Cat and Snow
+- **Switch themes on the Touch Bar:** tap the theme button and pick one
+- **Your own Exit button:** change its text, icon and side, or make it icon-only
 - **Your own text:** up to three lines, each with one of 24 icons
 - **Live date, time and battery level**
 - **Colour or plain white**, effects on or off, and any speed you like
 - **Tap the ticker** for a burst of speed and sparks
+
+![Picking a theme on the Touch Bar](docs/picker.png)
 
 ## What you need
 
@@ -42,7 +46,8 @@ Touch Bar straight away.
 | --- | --- |
 | Go back to the normal Touch Bar | Tap **Exit** |
 | Bring the ticker back | Tap the person button on the right of the Touch Bar |
-| Change your text, theme or speed | Click the menu bar icon, then **Settings…** |
+| Switch themes | Tap the theme button next to **Exit**, then pick one |
+| Change your text, buttons or speed | Click the menu bar icon, then **Settings…** |
 | Open it whenever you log in | Tick **Start at login** in the window |
 | Stop it completely | Click the menu bar icon, then **Quit** |
 
@@ -71,7 +76,7 @@ functions. They work on macOS 27, but a future update could break them. It has b
 
 To add a theme of your own, start with [Sources/Theme.swift](Sources/Theme.swift).
 
-To control it from a script or Shortcuts, post `custombar.show`, `custombar.hide` or `custombar.boost`:
+To control it from a script or Shortcuts, post `custombar.show`, `custombar.hide`, `custombar.themes` or `custombar.boost`:
 
 ```bash
 osascript -l JavaScript -e '$.NSDistributedNotificationCenter.defaultCenter.postNotificationNameObject("custombar.show", $())'

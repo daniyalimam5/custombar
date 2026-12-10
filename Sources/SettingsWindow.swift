@@ -44,7 +44,7 @@ final class SettingsModel: ObservableObject {
     }
     @Published var showsWelcome = !TickerSettings.isSetUp
     @Published var startsAtLogin = LoginItem.isOn
-    /// The line whose icon picker is open.
+    /// The row whose icon picker is open. The Exit button comes after the lines.
     @Published var pickingLine: Int?
     /// What the preview shows. Follows `settings` after a short pause in typing.
     @Published private(set) var preview = Preview(settings: .load(), line: 0)
@@ -74,6 +74,10 @@ final class SettingsModel: ObservableObject {
         }
         pending = work
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.25, execute: work)
+    }
+
+    func isPicking(_ row: Int) -> Binding<Bool> {
+        Binding(get: { self.pickingLine == row }, set: { self.pickingLine = $0 ? row : nil })
     }
 
     func choose(_ theme: TickerTheme) {
@@ -132,10 +136,11 @@ private struct SectionTitle: View {
 
 // MARK: - Live preview
 
-/// The real ticker, running inside the window.
-private struct TickerPreview: NSViewRepresentable {
+/// The real bar, running inside the window. Everything on it works except Exit.
+private struct BarPreview: NSViewRepresentable {
     let preview: SettingsModel.Preview
     let width: CGFloat
+    let pick: (TickerTheme) -> Void
 
     final class Holder: NSView {
         var shown: SettingsModel.Preview?
@@ -148,9 +153,7 @@ private struct TickerPreview: NSViewRepresentable {
         guard holder.shown != preview else { return }
         holder.shown = preview
         holder.subviews.forEach { $0.removeFromSuperview() }
-        let ticker = TickerView(settings: preview.settings, width: width, startLine: preview.line)
-        ticker.frame = NSRect(x: 0, y: 0, width: width, height: 30)
-        holder.addSubview(ticker)
+        holder.addSubview(BarView(settings: preview.settings, width: width, startLine: preview.line, onExit: {}, onPick: pick))
     }
 }
 
@@ -158,24 +161,13 @@ private struct TouchBarMock: View {
     @ObservedObject var model: SettingsModel
 
     var body: some View {
-        HStack(spacing: 6) {
-            HStack(spacing: 6) {
-                Image(systemName: "xmark.circle.fill")
-                Text("Exit")
-            }
-            .font(.system(size: 13))
-            .frame(width: 70, height: 30)
-            .background(RoundedRectangle(cornerRadius: 8).fill(Color(white: 0.22)))
-            .accessibilityHidden(true)
-            TickerPreview(preview: model.preview, width: 540)
-                .frame(width: 540, height: 30)
-                .accessibilityLabel("Live ticker preview")
-                .help("Click for a burst of speed")
-        }
-        .padding(8)
-        .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color.black))
-        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(Color.edge))
-        .shadow(color: .black.opacity(0.5), radius: 14, y: 8)
+        BarPreview(preview: model.preview, width: 616) { model.choose($0) }
+            .frame(width: 616, height: 30)
+            .accessibilityLabel("Live preview")
+            .padding(8)
+            .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color.black))
+            .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(Color.edge))
+            .shadow(color: .black.opacity(0.5), radius: 14, y: 8)
     }
 }
 
@@ -195,7 +187,7 @@ struct SettingsView: View {
                     EditorView(model: model, close: close).transition(.opacity)
                 }
             }
-            .frame(width: 632, height: 424)
+            .frame(width: 632, height: 506)
         }
         .padding(.top, 46)
         .padding(.horizontal, 32)
@@ -217,8 +209,29 @@ private struct EditorView: View {
             SectionTitle(text: "Your text")
             VStack(spacing: 8) {
                 ForEach(0..<TickerSettings.lineCount, id: \.self) { index in
-                    LineRow(model: model, index: index, hint: hints[index])
+                    TextRow(text: $model.settings.lines[index].text, icon: $model.settings.lines[index].icon,
+                            icons: TickerSettings.icons, hint: hints[index], isPicking: model.isPicking(index))
                 }
+            }
+            SectionTitle(text: "Buttons on the Touch Bar").padding(.top, 8)
+            HStack(spacing: 18) {
+                TextRow(text: $model.settings.exitTitle, icon: $model.settings.exitIcon, icons: TickerSettings.exitIcons,
+                        hint: "Icon only", isPicking: model.isPicking(TickerSettings.lineCount), limit: TickerSettings.exitTitleLimit)
+                    .frame(width: 220)
+                    .accessibilityElement(children: .contain)
+                    .accessibilityLabel("Exit button")
+                Picker("Exit button side", selection: $model.settings.exitOnRight) {
+                    Text("Left").tag(false)
+                    Text("Right").tag(true)
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .frame(width: 130)
+                Spacer()
+                Toggle("Show theme button", isOn: $model.settings.showThemeButton)
+                    .toggleStyle(.checkbox)
+                    .font(.system(size: 13))
+                    .tint(Color(white: 0.75))
             }
             SectionTitle(text: "Theme").padding(.top, 8)
             LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 10), count: 4), spacing: 10) {
@@ -260,34 +273,34 @@ private struct EditorView: View {
     }
 }
 
-private struct LineRow: View {
-    @ObservedObject var model: SettingsModel
-    let index: Int
+/// An icon you can change next to some text you can edit.
+private struct TextRow: View {
+    @Binding var text: String
+    @Binding var icon: String
+    let icons: [(name: String, symbol: String)]
     let hint: String
-
-    private var isPicking: Binding<Bool> {
-        Binding(get: { model.pickingLine == index }, set: { model.pickingLine = $0 ? index : nil })
-    }
+    @Binding var isPicking: Bool
+    var limit: Int?
 
     var body: some View {
         HStack(spacing: 12) {
-            Button { model.pickingLine = index } label: {
-                Image(systemName: model.settings.lines[index].icon)
+            Button { isPicking = true } label: {
+                Image(systemName: icon)
                     .font(.system(size: 15, weight: .semibold))
                     .frame(width: 34, height: 28)
                     .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color.white.opacity(0.12)))
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .accessibilityLabel("Choose icon for line \(index + 1)")
+            .accessibilityLabel("Choose icon")
             .help("Choose icon")
-            .popover(isPresented: isPicking, arrowEdge: .bottom) {
-                IconGrid(selected: model.settings.lines[index].icon) {
-                    model.settings.lines[index].icon = $0
-                    model.pickingLine = nil
+            .popover(isPresented: $isPicking, arrowEdge: .bottom) {
+                IconGrid(icons: icons, selected: icon) {
+                    icon = $0
+                    isPicking = false
                 }
             }
-            TextField(hint, text: $model.settings.lines[index].text)
+            TextField(hint, text: Binding(get: { text }, set: { text = String($0.prefix(limit ?? 200)) }))
                 .textFieldStyle(.plain)
                 .font(.system(size: 15))
                 .accessibilityLabel(hint)
@@ -299,12 +312,13 @@ private struct LineRow: View {
 }
 
 private struct IconGrid: View {
+    let icons: [(name: String, symbol: String)]
     let selected: String
     let choose: (String) -> Void
 
     var body: some View {
         LazyVGrid(columns: Array(repeating: GridItem(.fixed(38), spacing: 6), count: 6), spacing: 6) {
-            ForEach(TickerSettings.icons, id: \.symbol) { icon in
+            ForEach(icons, id: \.symbol) { icon in
                 Button { choose(icon.symbol) } label: {
                     Image(systemName: icon.symbol)
                         .font(.system(size: 15, weight: .semibold))
@@ -357,6 +371,7 @@ private struct WelcomeView: View {
             }
             VStack(alignment: .leading, spacing: 18) {
                 tip("xmark.circle.fill", "Tap Exit", "Brings back your normal Touch Bar.")
+                tip("sparkles", "Tap the theme button", "Switch themes right on the Touch Bar.")
                 tip("person.crop.circle.fill", "Tap the person button", "Brings the ticker back. It's on the right of the Touch Bar.")
                 tip("person.text.rectangle", "Use the menu bar icon", "Change your text, hide the ticker or quit.")
             }
