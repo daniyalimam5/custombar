@@ -5,7 +5,7 @@
 import Cocoa
 
 enum TouchBarPresenter {
-    static let trayID = NSTouchBarItem.Identifier("touchbar-ticker.tray")
+    static let trayID = NSTouchBarItem.Identifier("custombar.tray")
 
     private static let framework = dlopen("/System/Library/PrivateFrameworks/DFRFoundation.framework/DFRFoundation", RTLD_NOW)
     private typealias ShowCloseBox = @convention(c) (Bool) -> Void

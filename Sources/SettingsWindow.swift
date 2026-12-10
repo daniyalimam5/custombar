@@ -1,115 +1,377 @@
-// The settings window: three lines of text with icons, what to show, and the speed.
+// The app's window: a live preview on top, then your lines, the theme and a few options.
+// Every change is saved and shown on the Touch Bar straight away.
 
-import Cocoa
+import SwiftUI
+
+// MARK: - Window
 
 final class SettingsWindow: NSWindowController {
-    private(set) var textFields: [NSTextField] = []
-    private var iconMenus: [NSPopUpButton] = []
-    private let clock = NSButton(checkboxWithTitle: "Date and time", target: nil, action: nil)
-    private let battery = NSButton(checkboxWithTitle: "Battery level", target: nil, action: nil)
-    private let extras = NSButton(checkboxWithTitle: "Stars and paper plane", target: nil, action: nil)
-    private let speed = NSSlider(value: 70, minValue: TickerSettings.speedRange.lowerBound,
-                                 maxValue: TickerSettings.speedRange.upperBound, target: nil, action: nil)
-    private(set) var saveButton = NSButton()
-    private let onSave: () -> Void
+    let model: SettingsModel
 
-    init(onSave: @escaping () -> Void) {
-        self.onSave = onSave
-        let window = NSWindow(contentRect: .zero, styleMask: [.titled, .closable], backing: .buffered, defer: false)
-        window.title = "Touch Bar Ticker"
+    init(onChange: @escaping () -> Void) {
+        model = SettingsModel(onChange: onChange)
+        let window = NSWindow(contentRect: .zero, styleMask: [.titled, .closable, .miniaturizable, .fullSizeContentView],
+                              backing: .buffered, defer: false)
+        window.title = "CustomBar"
+        window.titleVisibility = .hidden
+        window.titlebarAppearsTransparent = true
+        window.isMovableByWindowBackground = true
         window.isReleasedWhenClosed = false
+        window.appearance = NSAppearance(named: .darkAqua)
         super.init(window: window)
-        build()
-        fill()
+        let root = NSHostingView(rootView: SettingsView(model: model) { [weak window] in window?.close() })
+        if #available(macOS 13.3, *) { root.safeAreaRegions = [] }   // draw under the title bar
+        window.backgroundColor = NSColor(white: 0.09, alpha: 1)
+        window.contentView = root
+        window.setContentSize(root.fittingSize)
+        window.center()
     }
 
     required init?(coder: NSCoder) { nil }
 
     func present() {
-        fill()
-        window?.center()
+        model.startsAtLogin = LoginItem.isOn
         NSApp.activate(ignoringOtherApps: true)
         window?.makeKeyAndOrderFront(nil)
     }
+}
 
-    private func build() {
-        let grid = NSGridView()
-        grid.rowSpacing = 10
-        grid.columnSpacing = 10
+// MARK: - Model
 
-        let hints = ["Your name", "Your job or title", "Anything else (optional)"]
-        for index in 0..<TickerSettings.lineCount {
-            let menu = NSPopUpButton()
-            for icon in TickerSettings.icons {
-                menu.addItem(withTitle: icon.name)
-                menu.lastItem?.image = NSImage(systemSymbolName: icon.symbol, accessibilityDescription: nil)
+final class SettingsModel: ObservableObject {
+    @Published var settings = TickerSettings.load() {
+        didSet { if settings != oldValue { changed(from: oldValue) } }
+    }
+    @Published var showsWelcome = !TickerSettings.isSetUp
+    @Published var startsAtLogin = LoginItem.isOn
+    /// The line whose icon picker is open.
+    @Published var pickingLine: Int?
+    /// What the preview shows. Follows `settings` after a short pause in typing.
+    @Published private(set) var preview = Preview(settings: .load(), line: 0)
+
+    struct Preview: Equatable {
+        var settings: TickerSettings
+        var line: Int
+    }
+
+    private let onChange: () -> Void
+    private var pending: DispatchWorkItem?
+
+    init(onChange: @escaping () -> Void) { self.onChange = onChange }
+
+    private func changed(from old: TickerSettings) {
+        settings.save()
+        // Scroll the preview to the line being edited. Empty lines aren't in the ticker, so skip them.
+        var line = 0
+        if let edited = settings.lines.indices.first(where: { settings.lines[$0] != old.lines[$0] }) {
+            line = settings.lines[..<edited].filter { !$0.text.trimmingCharacters(in: .whitespaces).isEmpty }.count
+        }
+        pending?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            guard let self else { return }
+            self.preview = Preview(settings: self.settings, line: line)
+            self.onChange()
+        }
+        pending = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.25, execute: work)
+    }
+
+    func choose(_ theme: TickerTheme) {
+        var next = settings
+        next.theme = theme
+        next.speed = theme.speed
+        settings = next
+    }
+
+    func finishWelcome() {
+        TickerSettings.isSetUp = true
+        withAnimation(.easeInOut(duration: 0.3)) { showsWelcome = false }
+    }
+
+    func setLogin(_ on: Bool) {
+        LoginItem.set(on)
+        startsAtLogin = LoginItem.isOn
+    }
+}
+
+// MARK: - Look
+
+private extension Color {
+    static let card = Color.white.opacity(0.06)
+    static let edge = Color.white.opacity(0.10)
+    static let quiet = Color.white.opacity(0.60)
+}
+
+private struct Card: ViewModifier {
+    var selected = false
+    func body(content: Content) -> some View {
+        content
+            .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(selected ? Color.white.opacity(0.14) : .card))
+            .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(selected ? Color.white.opacity(0.75) : .edge))
+    }
+}
+
+private struct PillButton: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .font(.system(size: 13, weight: .semibold))
+            .foregroundColor(.black)
+            .padding(.horizontal, 22)
+            .padding(.vertical, 8)
+            .background(Capsule().fill(Color.white.opacity(configuration.isPressed ? 0.75 : 1)))
+            .contentShape(Capsule())
+    }
+}
+
+private struct SectionTitle: View {
+    let text: String
+    var body: some View {
+        Text(text).font(.system(size: 13, weight: .semibold)).foregroundColor(.quiet)
+    }
+}
+
+// MARK: - Live preview
+
+/// The real ticker, running inside the window.
+private struct TickerPreview: NSViewRepresentable {
+    let preview: SettingsModel.Preview
+    let width: CGFloat
+
+    final class Holder: NSView {
+        var shown: SettingsModel.Preview?
+        override var mouseDownCanMoveWindow: Bool { false }
+    }
+
+    func makeNSView(context: Context) -> Holder { Holder() }
+
+    func updateNSView(_ holder: Holder, context: Context) {
+        guard holder.shown != preview else { return }
+        holder.shown = preview
+        holder.subviews.forEach { $0.removeFromSuperview() }
+        let ticker = TickerView(settings: preview.settings, width: width, startLine: preview.line)
+        ticker.frame = NSRect(x: 0, y: 0, width: width, height: 30)
+        holder.addSubview(ticker)
+    }
+}
+
+private struct TouchBarMock: View {
+    @ObservedObject var model: SettingsModel
+
+    var body: some View {
+        HStack(spacing: 6) {
+            HStack(spacing: 6) {
+                Image(systemName: "xmark.circle.fill")
+                Text("Exit")
             }
-            menu.widthAnchor.constraint(equalToConstant: 130).isActive = true
-            menu.setAccessibilityLabel("Icon for line \(index + 1)")
-            let field = NSTextField()
-            field.placeholderString = hints[index]
-            field.setAccessibilityLabel("Text for line \(index + 1)")
-            field.widthAnchor.constraint(equalToConstant: 260).isActive = true
-            iconMenus.append(menu)
-            textFields.append(field)
-            let row = NSStackView(views: [menu, field])
-            grid.addRow(with: [NSTextField(labelWithString: "Line \(index + 1):"), row])
+            .font(.system(size: 13))
+            .frame(width: 70, height: 30)
+            .background(RoundedRectangle(cornerRadius: 8).fill(Color(white: 0.22)))
+            .accessibilityHidden(true)
+            TickerPreview(preview: model.preview, width: 540)
+                .frame(width: 540, height: 30)
+                .accessibilityLabel("Live ticker preview")
+                .help("Click for a burst of speed")
         }
-        let shows = NSStackView(views: [clock, battery, extras])
-        shows.orientation = .vertical
-        shows.alignment = .leading
-        shows.spacing = 6
-        grid.addRow(with: [NSTextField(labelWithString: "Show:"), shows])
+        .padding(8)
+        .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color.black))
+        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(Color.edge))
+        .shadow(color: .black.opacity(0.5), radius: 14, y: 8)
+    }
+}
 
-        speed.setAccessibilityLabel("Scrolling speed")
-        speed.widthAnchor.constraint(equalToConstant: 200).isActive = true
-        grid.addRow(with: [NSTextField(labelWithString: "Speed:"),
-                           NSStackView(views: [NSTextField(labelWithString: "Slow"), speed, NSTextField(labelWithString: "Fast")])])
-        grid.column(at: 0).xPlacement = .trailing
-        grid.rowAlignment = .firstBaseline
+// MARK: - Window content
 
-        saveButton = NSButton(title: "Save", target: self, action: #selector(save))
-        saveButton.keyEquivalent = "\r"
+struct SettingsView: View {
+    @ObservedObject var model: SettingsModel
+    let close: () -> Void
 
-        let content = NSStackView(views: [grid, saveButton])
-        content.orientation = .vertical
-        content.alignment = .trailing
-        content.spacing = 18
-        content.translatesAutoresizingMaskIntoConstraints = false
-        let margins = NSView()
-        margins.addSubview(content)
-        NSLayoutConstraint.activate([
-            content.topAnchor.constraint(equalTo: margins.topAnchor, constant: 20),
-            content.bottomAnchor.constraint(equalTo: margins.bottomAnchor, constant: -20),
-            content.leadingAnchor.constraint(equalTo: margins.leadingAnchor, constant: 24),
-            content.trailingAnchor.constraint(equalTo: margins.trailingAnchor, constant: -24),
-        ])
-        window?.contentView = margins
-        window?.setContentSize(margins.fittingSize)
+    var body: some View {
+        VStack(spacing: 22) {
+            TouchBarMock(model: model)
+            ZStack {
+                if model.showsWelcome {
+                    WelcomeView(model: model).transition(.opacity)
+                } else {
+                    EditorView(model: model, close: close).transition(.opacity)
+                }
+            }
+            .frame(width: 632, height: 424)
+        }
+        .padding(.top, 46)
+        .padding(.horizontal, 32)
+        .padding(.bottom, 24)
+        .background(LinearGradient(colors: [Color(white: 0.15), Color(white: 0.09)], startPoint: .top, endPoint: .bottom))
+        .foregroundColor(.white)
+        .ignoresSafeArea()
+        .fixedSize()
+    }
+}
+
+private struct EditorView: View {
+    @ObservedObject var model: SettingsModel
+    let close: () -> Void
+    private let hints = ["Your name", "Your job or title", "Anything else (optional)"]
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            SectionTitle(text: "Your text")
+            VStack(spacing: 8) {
+                ForEach(0..<TickerSettings.lineCount, id: \.self) { index in
+                    LineRow(model: model, index: index, hint: hints[index])
+                }
+            }
+            SectionTitle(text: "Theme").padding(.top, 8)
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 10), count: 4), spacing: 10) {
+                ForEach(TickerTheme.allCases, id: \.self) { theme in
+                    ThemeCard(theme: theme, selected: model.settings.theme == theme) { model.choose(theme) }
+                }
+            }
+            HStack(spacing: 18) {
+                Toggle("Date and time", isOn: $model.settings.showClock)
+                Toggle("Battery", isOn: $model.settings.showBattery)
+                Toggle("Effects", isOn: $model.settings.effects)
+                Toggle("Colour", isOn: $model.settings.usesColor)
+                Spacer()
+                Text("Speed").foregroundColor(.quiet)
+                Slider(value: $model.settings.speed, in: TickerSettings.speedRange)
+                    .frame(width: 130)
+                    .accessibilityLabel("Scrolling speed")
+            }
+            .toggleStyle(.checkbox)
+            .font(.system(size: 13))
+            .tint(Color(white: 0.75))
+            .padding(.top, 8)
+            Spacer(minLength: 0)
+            HStack(spacing: 18) {
+                Toggle("Start at login", isOn: Binding(get: { model.startsAtLogin }, set: { model.setLogin($0) }))
+                    .toggleStyle(.checkbox)
+                    .tint(Color(white: 0.75))
+                Button("How it works") { withAnimation(.easeInOut(duration: 0.3)) { model.showsWelcome = true } }
+                    .buttonStyle(.plain)
+                    .foregroundColor(.quiet)
+                Spacer()
+                Link("Made by \(Credit.name) · LinkedIn", destination: Credit.link)
+                    .foregroundColor(.quiet)
+                    .help(Credit.link.absoluteString)
+                Button("Done", action: close).buttonStyle(PillButton()).keyboardShortcut(.defaultAction)
+            }
+            .font(.system(size: 13))
+        }
+    }
+}
+
+private struct LineRow: View {
+    @ObservedObject var model: SettingsModel
+    let index: Int
+    let hint: String
+
+    private var isPicking: Binding<Bool> {
+        Binding(get: { model.pickingLine == index }, set: { model.pickingLine = $0 ? index : nil })
     }
 
-    private func fill() {
-        let settings = TickerSettings.load()
-        for (index, line) in settings.lines.enumerated() {
-            textFields[index].stringValue = line.text
-            iconMenus[index].selectItem(at: TickerSettings.icons.firstIndex { $0.symbol == line.icon } ?? 0)
+    var body: some View {
+        HStack(spacing: 12) {
+            Button { model.pickingLine = index } label: {
+                Image(systemName: model.settings.lines[index].icon)
+                    .font(.system(size: 15, weight: .semibold))
+                    .frame(width: 34, height: 28)
+                    .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color.white.opacity(0.12)))
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Choose icon for line \(index + 1)")
+            .help("Choose icon")
+            .popover(isPresented: isPicking, arrowEdge: .bottom) {
+                IconGrid(selected: model.settings.lines[index].icon) {
+                    model.settings.lines[index].icon = $0
+                    model.pickingLine = nil
+                }
+            }
+            TextField(hint, text: $model.settings.lines[index].text)
+                .textFieldStyle(.plain)
+                .font(.system(size: 15))
+                .accessibilityLabel(hint)
         }
-        clock.state = settings.showClock ? .on : .off
-        battery.state = settings.showBattery ? .on : .off
-        extras.state = settings.showExtras ? .on : .off
-        speed.doubleValue = settings.speed
+        .padding(.horizontal, 8)
+        .frame(height: 44)
+        .modifier(Card())
+    }
+}
+
+private struct IconGrid: View {
+    let selected: String
+    let choose: (String) -> Void
+
+    var body: some View {
+        LazyVGrid(columns: Array(repeating: GridItem(.fixed(38), spacing: 6), count: 6), spacing: 6) {
+            ForEach(TickerSettings.icons, id: \.symbol) { icon in
+                Button { choose(icon.symbol) } label: {
+                    Image(systemName: icon.symbol)
+                        .font(.system(size: 15, weight: .semibold))
+                        .frame(width: 38, height: 34)
+                        .background(RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .fill(Color.white.opacity(icon.symbol == selected ? 0.25 : 0.06)))
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(icon.name)
+                .help(icon.name)
+            }
+        }
+        .padding(14)
+        .frame(width: 286)
+    }
+}
+
+private struct ThemeCard: View {
+    let theme: TickerTheme
+    let selected: Bool
+    let choose: () -> Void
+
+    var body: some View {
+        Button(action: choose) {
+            HStack(spacing: 10) {
+                Image(systemName: theme.symbol).font(.system(size: 16, weight: .semibold)).frame(width: 24)
+                Text(theme.title).font(.system(size: 14, weight: .semibold))
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 12)
+            .frame(maxWidth: .infinity)
+            .frame(height: 46)
+            .modifier(Card(selected: selected))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+}
+
+private struct WelcomeView: View {
+    @ObservedObject var model: SettingsModel
+
+    var body: some View {
+        VStack(spacing: 26) {
+            VStack(spacing: 8) {
+                Text("Your name, live on your Touch Bar").font(.system(size: 26, weight: .bold))
+                Text("It's already running. Look down at your keyboard.").font(.system(size: 14)).foregroundColor(.quiet)
+            }
+            VStack(alignment: .leading, spacing: 18) {
+                tip("xmark.circle.fill", "Tap Exit", "Brings back your normal Touch Bar.")
+                tip("person.crop.circle.fill", "Tap the person button", "Brings the ticker back. It's on the right of the Touch Bar.")
+                tip("person.text.rectangle", "Use the menu bar icon", "Change your text, hide the ticker or quit.")
+            }
+            Button("Make it yours") { model.finishWelcome() }.buttonStyle(PillButton()).keyboardShortcut(.defaultAction)
+        }
+        .frame(maxHeight: .infinity)
     }
 
-    @objc private func save() {
-        TickerSettings(
-            lines: zip(iconMenus, textFields).map {
-                TickerLine(icon: TickerSettings.icons[max(0, $0.indexOfSelectedItem)].symbol, text: $1.stringValue)
-            },
-            showClock: clock.state == .on,
-            showBattery: battery.state == .on,
-            showExtras: extras.state == .on,
-            speed: speed.doubleValue).save()
-        close()
-        onSave()
+    private func tip(_ symbol: String, _ title: String, _ detail: String) -> some View {
+        HStack(spacing: 16) {
+            Image(systemName: symbol).font(.system(size: 20)).frame(width: 44, height: 44).modifier(Card())
+            VStack(alignment: .leading, spacing: 3) {
+                Text(title).font(.system(size: 14, weight: .semibold))
+                Text(detail).font(.system(size: 13)).foregroundColor(.quiet)
+            }
+        }
     }
 }

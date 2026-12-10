@@ -1,18 +1,14 @@
-// Touch Bar Ticker: your name and titles scrolling across the MacBook Pro Touch Bar.
+// CustomBar: your name and titles scrolling across the MacBook Pro Touch Bar.
 
 import Cocoa
-import ServiceManagement
 
-private let exitID = NSTouchBarItem.Identifier("touchbar-ticker.exit")
-private let tickerID = NSTouchBarItem.Identifier("touchbar-ticker.ticker")
+private let exitID = NSTouchBarItem.Identifier("custombar.exit")
+private let tickerID = NSTouchBarItem.Identifier("custombar.ticker")
 
 final class AppDelegate: NSObject, NSApplicationDelegate, NSTouchBarDelegate, NSMenuDelegate {
     private let bar = NSTouchBar()
     private lazy var host = TickerHost()
-    private lazy var settingsWindow = SettingsWindow { [weak self] in
-        self?.host.reload()
-        self?.showTicker()
-    }
+    private lazy var settingsWindow = SettingsWindow { [weak self] in self?.host.reload() }
     private let statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
     private let loginItem = NSMenuItem(title: "Start at Login", action: #selector(toggleLogin), keyEquivalent: "")
 
@@ -20,7 +16,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTouchBarDelegate, NS
         guard TouchBarPresenter.macHasTouchBar else {
             let alert = NSAlert()
             alert.messageText = "This Mac doesn't have a Touch Bar"
-            alert.informativeText = "Touch Bar Ticker only works on MacBook Pro models with a Touch Bar."
+            alert.informativeText = "CustomBar only works on MacBook Pro models with a Touch Bar."
             NSApp.activate(ignoringOtherApps: true)
             alert.runModal()
             NSApp.terminate(nil)
@@ -50,7 +46,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTouchBarDelegate, NS
     // MARK: Menus
 
     private func buildMenus() {
-        statusItem.button?.image = NSImage(systemSymbolName: "person.text.rectangle", accessibilityDescription: "Touch Bar Ticker")
+        statusItem.button?.image = NSImage(systemSymbolName: "person.text.rectangle", accessibilityDescription: "CustomBar")
         let menu = NSMenu()
         menu.delegate = self
         menu.addItem(withTitle: "Show Ticker", action: #selector(showTicker), keyEquivalent: "")
@@ -59,7 +55,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTouchBarDelegate, NS
         menu.addItem(withTitle: "Settings…", action: #selector(openSettings), keyEquivalent: ",")
         menu.addItem(loginItem)
         menu.addItem(.separator())
-        menu.addItem(withTitle: "Quit Touch Bar Ticker", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        menu.addItem(withTitle: "Made by \(Credit.name) (LinkedIn)", action: #selector(openCredit), keyEquivalent: "")
+        menu.addItem(withTitle: "Quit CustomBar", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         statusItem.menu = menu
 
         // Without an Edit menu, copy and paste don't work in the settings window.
@@ -76,19 +73,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTouchBarDelegate, NS
     }
 
     func menuWillOpen(_ menu: NSMenu) {
-        loginItem.state = SMAppService.mainApp.status == .enabled ? .on : .off
+        loginItem.state = LoginItem.isOn ? .on : .off
     }
 
-    @objc private func toggleLogin() {
-        do {
-            if SMAppService.mainApp.status == .enabled { try SMAppService.mainApp.unregister() }
-            else { try SMAppService.mainApp.register() }
-        } catch {
-            NSApp.activate(ignoringOtherApps: true)
-            NSAlert(error: error).runModal()
-        }
-    }
+    @objc private func toggleLogin() { LoginItem.set(!LoginItem.isOn) }
 
+    @objc private func openCredit() { NSWorkspace.shared.open(Credit.link) }
     @objc private func openSettings() { settingsWindow.present() }
 
     // MARK: Touch Bar

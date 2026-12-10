@@ -3,8 +3,7 @@
 import Cocoa
 import IOKit.ps
 
-private let textFont = NSFont.monospacedDigitSystemFont(ofSize: 16, weight: .medium)
-let tickerWidth: CGFloat = 912     // everything to the right of Exit
+let touchBarTickerWidth: CGFloat = 912     // everything to the right of Exit
 
 // MARK: - Live values
 
@@ -28,7 +27,7 @@ private func batteryStatus() -> (percent: Int, charging: Bool)? {
 
 // MARK: - Animation helpers
 
-private func loop(_ keyPath: String, from: Any, to: Any, duration: Double, bounce: Bool = false, delay: Double = 0) -> CABasicAnimation {
+func loop(_ keyPath: String, from: Any, to: Any, duration: Double, bounce: Bool = false, delay: Double = 0) -> CABasicAnimation {
     let animation = CABasicAnimation(keyPath: keyPath)
     animation.fromValue = from
     animation.toValue = to
@@ -41,7 +40,7 @@ private func loop(_ keyPath: String, from: Any, to: Any, duration: Double, bounc
     return animation
 }
 
-private func frames(_ keyPath: String, _ values: [Any], at times: [NSNumber], duration: Double) -> CAKeyframeAnimation {
+func frames(_ keyPath: String, _ values: [Any], at times: [NSNumber], duration: Double) -> CAKeyframeAnimation {
     let animation = CAKeyframeAnimation(keyPath: keyPath)
     animation.values = values
     animation.keyTimes = times
@@ -51,7 +50,7 @@ private func frames(_ keyPath: String, _ values: [Any], at times: [NSNumber], du
     return animation
 }
 
-private func setSymbol(_ name: String, size: CGFloat, on layer: CALayer, color: NSColor = .black) {
+func setSymbol(_ name: String, size: CGFloat, on layer: CALayer, color: NSColor = .black) {
     // Older macOS versions call the battery icons "battery.100" instead of "battery.100percent".
     guard let image = (NSImage(systemSymbolName: name, accessibilityDescription: nil)
             ?? NSImage(systemSymbolName: name.replacingOccurrences(of: "percent", with: ""), accessibilityDescription: nil))?
@@ -62,26 +61,26 @@ private func setSymbol(_ name: String, size: CGFloat, on layer: CALayer, color: 
     layer.bounds = CGRect(origin: .zero, size: image.size)
 }
 
-private func symbolLayer(_ name: String, size: CGFloat, color: NSColor = .black) -> CALayer {
+func symbolLayer(_ name: String, size: CGFloat, color: NSColor = .black) -> CALayer {
     let layer = CALayer()
     setSymbol(name, size: size, on: layer, color: color)
     return layer
 }
 
-private func styled(_ text: String) -> NSAttributedString {
-    NSAttributedString(string: text, attributes: [.font: textFont, .foregroundColor: NSColor.white, .kern: 0.4])
+private func styled(_ text: String, _ font: NSFont) -> NSAttributedString {
+    NSAttributedString(string: text, attributes: [.font: font, .foregroundColor: NSColor.white, .kern: 0.4])
 }
 
-private func textLayer(_ text: String, reserving widest: String? = nil) -> CATextLayer {
+private func textLayer(_ text: String, _ font: NSFont, reserving widest: String? = nil) -> CATextLayer {
     let layer = CATextLayer()
-    layer.string = styled(text)
+    layer.string = styled(text, font)
     layer.contentsScale = 2
-    let size = styled(widest ?? text).size()
+    let size = styled(widest ?? text, font).size()
     layer.bounds = CGRect(x: 0, y: 0, width: ceil(size.width) + 12, height: ceil(size.height))
     return layer
 }
 
-private func dotLayer(_ diameter: CGFloat, color: NSColor = .white) -> CALayer {
+func dotLayer(_ diameter: CGFloat, color: NSColor = .white) -> CALayer {
     let dot = CALayer()
     dot.bounds = CGRect(x: 0, y: 0, width: diameter, height: diameter)
     dot.cornerRadius = diameter / 2
@@ -91,13 +90,15 @@ private func dotLayer(_ diameter: CGFloat, color: NSColor = .white) -> CALayer {
 
 // MARK: - Ticker
 
-/// A news-style ticker: equalizer bars on the left, then your headlines scrolling forever
-/// from right to left. Tap it for a burst of speed and sparks.
+/// A news-style ticker: your headlines scrolling forever from right to left, dressed in a theme. Tap it for a burst of speed and sparks.
 final class TickerView: NSView {
     private let settings: TickerSettings
+    private let width: CGFloat
+    private let startLine: Int?          // the line to show first, instead of the slide-in
+    private var lineStarts: [CGFloat] = []
     private let barHeight: CGFloat = 30
     private let stageX: CGFloat = 46
-    private var stageWidth: CGFloat { tickerWidth - stageX }
+    private var stageWidth: CGFloat { width - stageX }
 
     private let stage = CALayer()            // clips and fades the scrolling area
     private let light = CAGradientLayer()    // the text colour, with a moving bright band
@@ -105,32 +106,42 @@ final class TickerView: NSView {
     private let strip = CALayer()            // one full set of headlines
     private var stripWidth: CGFloat = 0
 
-    private let clock = textLayer(currentTimeText(), reserving: "Wed 30 Nov · 12:00 AM")
+    private let font: NSFont
+    private let clock: CATextLayer
     private let batteryIcon = symbolLayer("battery.100percent", size: 15)
-    private let batteryText = textLayer("–", reserving: "100%")
-    private let plane = CALayer()
+    private let batteryText: CATextLayer
+    private var color: NSColor { settings.usesColor ? settings.theme.tint : .white }
+    private lazy var art = ThemeArt(theme: settings.theme) { [weak self] layer, animation in
+        guard let self, self.settings.effects else { return }
+        self.motions.append((layer, animation))
+    }
 
     /// Every endless animation, so they can all be restarted when the bar reappears.
     private var motions: [(layer: CALayer, animation: CAAnimation)] = []
     private var refreshTimer: Timer?
     private var boosted = false
 
-    init(settings: TickerSettings) {
+    init(settings: TickerSettings, width: CGFloat = touchBarTickerWidth, startLine: Int? = nil) {
         self.settings = settings
-        super.init(frame: NSRect(x: 0, y: 0, width: tickerWidth, height: 30))
+        self.width = width
+        self.startLine = startLine
+        font = settings.theme.font
+        clock = textLayer(currentTimeText(), font, reserving: "Wed 30 Nov · 12:00 AM")
+        batteryText = textLayer("–", font, reserving: "100%")
+        super.init(frame: NSRect(x: 0, y: 0, width: width, height: 30))
         wantsLayer = true
         layer?.backgroundColor = NSColor(white: 0.13, alpha: 1).cgColor
         layer?.cornerRadius = 8
         layer?.masksToBounds = true
-        widthAnchor.constraint(equalToConstant: tickerWidth).isActive = true
+        widthAnchor.constraint(equalToConstant: width).isActive = true
 
-        buildEqualizer()
+        if let layer { art.addCorner(to: layer, color: color) }
         buildStrip()
         buildStage()
         refreshLiveValues()
 
         let tap = NSClickGestureRecognizer(target: self, action: #selector(boost))
-        tap.allowedTouchTypes = .direct
+        tap.allowedTouchTypes = .direct   // fingers on the Touch Bar; mouse clicks work in the preview
         addGestureRecognizer(tap)
         DistributedNotificationCenter.default().addObserver(
             self, selector: #selector(boost), name: Signal.boost, object: nil)
@@ -139,19 +150,6 @@ final class TickerView: NSView {
     required init?(coder: NSCoder) { nil }
 
     // MARK: Building
-
-    private func buildEqualizer() {
-        for index in 0..<4 {
-            let bar = CALayer()
-            bar.backgroundColor = NSColor.white.cgColor
-            bar.cornerRadius = 1.5
-            bar.bounds = CGRect(x: 0, y: 0, width: 3, height: 16)
-            bar.position = CGPoint(x: 15 + CGFloat(index) * 6, y: barHeight / 2)
-            layer?.addSublayer(bar)
-            motions.append((bar, loop("transform.scale.y", from: 0.25, to: 1.0, duration: [0.42, 0.58, 0.36, 0.50][index],
-                                      bounce: true, delay: Double(index) * 0.17)))
-        }
-    }
 
     private func buildStrip() {
         var x: CGFloat = 0
@@ -162,39 +160,38 @@ final class TickerView: NSView {
         }
         func icon(_ layer: CALayer) {
             place(layer, gapAfter: 10)
+            guard settings.effects else { return }
             motions.append((layer, loop("transform.scale", from: 0.86, to: 1.14, duration: 0.7, bounce: true, delay: Double(x / 400))))
         }
-        func sparkle() {
-            let star = symbolLayer("sparkle", size: 11)
-            place(star, gapAfter: 28)
-            motions.append((star, loop("transform.rotation.z", from: 0, to: -CGFloat.pi * 2, duration: 4)))
+        func separator() {
+            place(art.separator(), gapAfter: 28)
         }
 
-        // Each line gets its own extra: a wave, thinking dots, or a tiny workflow.
+        if let leader = art.leader() { place(leader, gapAfter: 12) }
         for (index, line) in settings.visibleLines.enumerated() {
+            lineStarts.append(index == 0 ? 0 : x)
             icon(symbolLayer(line.icon, size: 15))
-            switch index % 3 {
-            case 0:
+            // Classic gives each line its own extra: a wave, thinking dots, or a tiny workflow.
+            let classic = settings.effects && settings.theme == .classic
+            if index == 0, settings.effects, settings.theme != .hacker, settings.theme != .race {
                 place(wavingText(line.text), gapAfter: 22)
-            case 1:
-                place(textLayer(line.text), gapAfter: 2)
-                place(thinkingDots(), gapAfter: 28)
-            default:
-                place(textLayer(line.text), gapAfter: 6)
-                place(workflow(), gapAfter: 28)
+            } else {
+                place(textLayer(line.text, font), gapAfter: classic ? 4 : 16)
             }
-            sparkle()
+            if classic, index == 1 { place(thinkingDots(), gapAfter: 28) }
+            if classic, index == 2 { place(workflow(), gapAfter: 28) }
+            separator()
         }
         if settings.showClock {
             icon(symbolLayer("clock.fill", size: 15))
             clock.alignmentMode = .center
             place(clock, gapAfter: 20)
-            sparkle()
+            separator()
         }
         if settings.showBattery, batteryStatus() != nil {
             icon(batteryIcon)
             place(batteryText, gapAfter: 16)
-            sparkle()
+            separator()
         }
 
         stripWidth = x
@@ -204,13 +201,13 @@ final class TickerView: NSView {
     /// Each letter rides a wave that travels through the word.
     private func wavingText(_ text: String) -> CALayer {
         // Joined scripts such as Urdu and Arabic must be drawn whole, or the letters come apart.
-        guard text.unicodeScalars.allSatisfy({ $0.value < 0x0590 }) else { return textLayer(text) }
+        guard text.unicodeScalars.allSatisfy({ $0.value < 0x0590 }) else { return textLayer(text, font) }
         let word = CALayer()
-        let whole = styled(text)
+        let whole = styled(text, font)
         word.bounds = CGRect(x: 0, y: 0, width: ceil(whole.size().width), height: ceil(whole.size().height))
         for (index, character) in text.enumerated() {
-            let before = styled(String(text.prefix(index))).size().width
-            let letter = textLayer(String(character))
+            let before = styled(String(text.prefix(index)), font).size().width
+            let letter = textLayer(String(character), font)
             letter.anchorPoint = .zero
             letter.position = CGPoint(x: index == 0 ? 0 : before, y: 0)
             word.addSublayer(letter)
@@ -279,17 +276,7 @@ final class TickerView: NSView {
     private func buildStage() {
         stage.frame = CGRect(x: stageX, y: 0, width: stageWidth, height: barHeight)
 
-        // Faint stars drifting slowly behind the text.
-        for index in 0..<(settings.showExtras ? 16 : 0) {
-            let star = dotLayer(index % 3 == 0 ? 2.5 : 1.5)
-            star.position = CGPoint(x: -10, y: CGFloat(4 + (index * 11) % 23))
-            star.opacity = 0.35
-            stage.addSublayer(star)
-            let drift = 16 + Double((index * 7) % 13)
-            motions.append((star, loop("position.x", from: stageWidth + 10, to: -10, duration: drift,
-                                       delay: drift * Double(index) / 16)))
-            motions.append((star, loop("opacity", from: 0.10, to: 0.55, duration: 0.8 + Double(index % 5) * 0.3, bounce: true)))
-        }
+        if settings.effects { art.addBackdrop(behind: stage, width: stageWidth, color: color) }
 
         let copies = Int(ceil(stageWidth / stripWidth)) + 2
         belt.anchorPoint = .zero
@@ -300,7 +287,8 @@ final class TickerView: NSView {
         belt.addSublayer(strip)
         motions.append((belt, loop("position.x", from: 0, to: -stripWidth, duration: Double(stripWidth / CGFloat(settings.speed)))))
 
-        let base = NSColor(white: 0.78, alpha: 1).cgColor
+        // White text with a soft shine, or the theme's colour when that's switched on.
+        let base = (settings.usesColor ? color : NSColor(white: 0.78, alpha: 1)).cgColor
         light.frame = stage.bounds
         light.startPoint = CGPoint(x: 0, y: 0.5)
         light.endPoint = CGPoint(x: 1, y: 0.5)
@@ -310,7 +298,7 @@ final class TickerView: NSView {
         stage.addSublayer(light)
         motions.append((light, loop("locations", from: [-0.4, -0.2, 0], to: [1.0, 1.2, 1.4], duration: 3.6)))
 
-        if settings.showExtras { buildPlane() }
+        if settings.effects { art.addVisitor(to: stage, width: stageWidth, color: color) }
 
         // Headlines fade in on the right and fade out on the left.
         let edges = CAGradientLayer()
@@ -321,25 +309,6 @@ final class TickerView: NSView {
         edges.locations = [0, 0.06, 0.94, 1]
         stage.mask = edges
         layer?.addSublayer(stage)
-    }
-
-    /// A paper plane with a light trail that crosses the bar every 12 seconds.
-    private func buildPlane() {
-        plane.bounds = CGRect(x: 0, y: 0, width: 130, height: 20)
-        plane.position = CGPoint(x: -140, y: barHeight / 2)
-        let trail = CAGradientLayer()
-        trail.frame = CGRect(x: 0, y: 9, width: 108, height: 2)
-        trail.startPoint = CGPoint(x: 0, y: 0.5)
-        trail.endPoint = CGPoint(x: 1, y: 0.5)
-        trail.colors = [NSColor.clear.cgColor, NSColor.white.cgColor]
-        plane.addSublayer(trail)
-        let body = symbolLayer("paperplane.fill", size: 14, color: .white)
-        body.position = CGPoint(x: 118, y: 10)
-        body.setAffineTransform(CGAffineTransform(rotationAngle: -.pi / 4))
-        plane.addSublayer(body)
-        stage.addSublayer(plane)
-        motions.append((plane, frames("position.x", [-140, -140, stageWidth + 140, stageWidth + 140], at: [0, 0.3, 0.48, 1], duration: 12)))
-        motions.append((plane, frames("position.y", [10, 10, 20, 9, 17, 17], at: [0, 0.3, 0.36, 0.42, 0.48, 1], duration: 12)))
     }
 
     // MARK: Running
@@ -353,15 +322,27 @@ final class TickerView: NSView {
 
         for (index, motion) in motions.enumerated() { motion.layer.add(motion.animation, forKey: "motion\(index)") }
 
+        if let startLine, !lineStarts.isEmpty {
+            let first = lineStarts[min(startLine, lineStarts.count - 1)]
+            let scroll = loop("position.x", from: 0, to: -stripWidth, duration: Double(stripWidth / CGFloat(settings.speed)),
+                              delay: Double(max(0, first - 30) / CGFloat(settings.speed)))
+            belt.removeAllAnimations()
+            belt.add(scroll, forKey: "scroll")
+            return startLiveValues()
+        }
+
         // Slide in from the right on top of the scrolling.
         let entrance = CABasicAnimation(keyPath: "position.x")
-        entrance.fromValue = tickerWidth
+        entrance.fromValue = width
         entrance.toValue = 0
         entrance.duration = 1.4
         entrance.isAdditive = true
         entrance.timingFunction = CAMediaTimingFunction(controlPoints: 0.16, 1, 0.3, 1)
         belt.add(entrance, forKey: "entrance")
+        startLiveValues()
+    }
 
+    private func startLiveValues() {
         refreshLiveValues()
         refreshTimer = Timer.scheduledTimer(withTimeInterval: 5, repeats: true) { [weak self] _ in self?.refreshLiveValues() }
     }
@@ -369,9 +350,9 @@ final class TickerView: NSView {
     private func refreshLiveValues() {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        clock.string = styled(currentTimeText())
+        clock.string = styled(currentTimeText(), font)
         if let battery = batteryStatus() {
-            batteryText.string = styled("\(battery.percent)%")
+            batteryText.string = styled("\(battery.percent)%", font)
             let level = battery.percent > 87 ? 100 : battery.percent > 62 ? 75 : battery.percent > 37 ? 50 : battery.percent > 12 ? 25 : 0
             setSymbol(battery.charging ? "battery.100percent.bolt" : "battery.\(level)percent", size: 15, on: batteryIcon)
         }
@@ -406,7 +387,7 @@ final class TickerView: NSView {
     private func burst() {
         let center = CGPoint(x: stageWidth / 2, y: barHeight / 2)
         for index in 0..<28 {
-            let spark = dotLayer(CGFloat(2 + index % 3))
+            let spark = dotLayer(CGFloat(2 + index % 3), color: color)
             spark.position = center
             spark.opacity = 0
             stage.addSublayer(spark)
@@ -430,8 +411,8 @@ final class TickerView: NSView {
 /// Holds the ticker inside the Touch Bar so it can be swapped when settings change.
 final class TickerHost: NSView {
     init() {
-        super.init(frame: NSRect(x: 0, y: 0, width: tickerWidth, height: 30))
-        widthAnchor.constraint(equalToConstant: tickerWidth).isActive = true
+        super.init(frame: NSRect(x: 0, y: 0, width: touchBarTickerWidth, height: 30))
+        widthAnchor.constraint(equalToConstant: touchBarTickerWidth).isActive = true
         reload()
     }
 

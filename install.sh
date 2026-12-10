@@ -1,5 +1,5 @@
 #!/bin/zsh
-# Builds Touch Bar Ticker, puts it in ~/Applications and opens it. Needs no admin password.
+# Builds CustomBar, puts it in ~/Applications and opens it. Needs no admin password.
 set -euo pipefail
 cd "$(dirname "$0")"
 
@@ -13,9 +13,9 @@ if ! xcode-select -p >/dev/null 2>&1; then
 fi
 
 ./build.sh
-pkill -x TouchBarTicker || true
+pkill -x CustomBar || true
 mkdir -p "$HOME/Applications"
-rm -rf "$HOME/Applications/Touch Bar Ticker.app"
-cp -R "build/Touch Bar Ticker.app" "$HOME/Applications/"
-open "$HOME/Applications/Touch Bar Ticker.app"
-echo "Installed in ~/Applications. Enter your name in the window that opens."
+rm -rf "$HOME/Applications/CustomBar.app"
+cp -R "build/CustomBar.app" "$HOME/Applications/"
+open "$HOME/Applications/CustomBar.app"
+echo "Installed in ~/Applications. Look at your Touch Bar, then make it yours in the window that opens."

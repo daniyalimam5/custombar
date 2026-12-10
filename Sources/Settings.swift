@@ -2,22 +2,30 @@
 
 import Cocoa
 
-enum Signal {
-    static let show = Notification.Name("touchbar-ticker.show")
-    static let hide = Notification.Name("touchbar-ticker.hide")
-    static let boost = Notification.Name("touchbar-ticker.boost")
+/// Who made the app. Shown in the window and the menu.
+enum Credit {
+    static let name = "Daniyal Imam"
+    static let link = URL(string: "https://www.linkedin.com/in/daniyalimam/")!
 }
 
-struct TickerLine {
+enum Signal {
+    static let show = Notification.Name("custombar.show")
+    static let hide = Notification.Name("custombar.hide")
+    static let boost = Notification.Name("custombar.boost")
+}
+
+struct TickerLine: Equatable {
     var icon: String   // SF Symbol name
     var text: String
 }
 
-struct TickerSettings {
+struct TickerSettings: Equatable {
     var lines: [TickerLine]
     var showClock: Bool
     var showBattery: Bool
-    var showExtras: Bool   // stars and paper plane
+    var theme: TickerTheme
+    var effects: Bool      // everything that moves apart from the scrolling
+    var usesColor: Bool
     var speed: Double      // points per second
 
     static let speedRange = 30.0...150.0
@@ -27,20 +35,27 @@ struct TickerSettings {
         ("Person", "person.fill"), ("Brain", "brain.head.profile"), ("Bolt", "bolt.fill"),
         ("Code", "chevron.left.forwardslash.chevron.right"), ("Briefcase", "briefcase.fill"),
         ("Graduate", "graduationcap.fill"), ("Star", "star.fill"), ("Heart", "heart.fill"),
-        ("Paintbrush", "paintbrush.fill"), ("Music", "music.note"), ("Camera", "camera.fill"),
-        ("Game", "gamecontroller.fill"), ("Globe", "globe"), ("Megaphone", "megaphone.fill"),
+        ("Crown", "crown.fill"), ("Flame", "flame.fill"), ("Paintbrush", "paintbrush.fill"),
+        ("Music", "music.note"), ("Camera", "camera.fill"), ("Game", "gamecontroller.fill"),
+        ("Book", "book.fill"), ("Globe", "globe"), ("Megaphone", "megaphone.fill"),
+        ("Tools", "wrench.and.screwdriver.fill"), ("Building", "building.2.fill"), ("Health", "cross.case.fill"),
+        ("Plane", "airplane"), ("Coffee", "cup.and.saucer.fill"), ("Leaf", "leaf.fill"), ("Moon", "moon.fill"),
     ]
 
     private static let defaults = UserDefaults.standard
 
-    static var isSetUp: Bool { defaults.bool(forKey: "isSetUp") }
+    static var isSetUp: Bool {
+        get { defaults.bool(forKey: "isSetUp") }
+        set { defaults.set(newValue, forKey: "isSetUp") }
+    }
 
     static func load() -> TickerSettings {
         defaults.register(defaults: [
             "line1Text": NSFullUserName(), "line1Icon": "person.fill",
             "line2Text": "", "line2Icon": "briefcase.fill",
             "line3Text": "", "line3Icon": "bolt.fill",
-            "showClock": true, "showBattery": true, "showExtras": true, "speed": 70.0,
+            "showClock": true, "showBattery": true, "theme": TickerTheme.classic.rawValue,
+            "effects": true, "usesColor": false, "speed": TickerTheme.classic.speed,
         ])
         return TickerSettings(
             lines: (1...lineCount).map {
@@ -49,7 +64,9 @@ struct TickerSettings {
             },
             showClock: defaults.bool(forKey: "showClock"),
             showBattery: defaults.bool(forKey: "showBattery"),
-            showExtras: defaults.bool(forKey: "showExtras"),
+            theme: TickerTheme(rawValue: defaults.string(forKey: "theme") ?? "") ?? .classic,
+            effects: defaults.bool(forKey: "effects"),
+            usesColor: defaults.bool(forKey: "usesColor"),
             speed: min(max(defaults.double(forKey: "speed"), speedRange.lowerBound), speedRange.upperBound))
     }
 
@@ -61,9 +78,10 @@ struct TickerSettings {
         }
         defaults.set(showClock, forKey: "showClock")
         defaults.set(showBattery, forKey: "showBattery")
-        defaults.set(showExtras, forKey: "showExtras")
+        defaults.set(theme.rawValue, forKey: "theme")
+        defaults.set(effects, forKey: "effects")
+        defaults.set(usesColor, forKey: "usesColor")
         defaults.set(speed, forKey: "speed")
-        defaults.set(true, forKey: "isSetUp")
     }
 
     /// Lines with something in them. Never empty, so the ticker always has something to scroll.
@@ -71,6 +89,6 @@ struct TickerSettings {
         let filled = lines
             .map { TickerLine(icon: $0.icon, text: $0.text.trimmingCharacters(in: .whitespacesAndNewlines)) }
             .filter { !$0.text.isEmpty }
-        return filled.isEmpty ? [TickerLine(icon: "person.fill", text: "Add your name in Settings")] : filled
+        return filled.isEmpty ? [TickerLine(icon: "person.fill", text: "Your name goes here")] : filled
     }
 }
