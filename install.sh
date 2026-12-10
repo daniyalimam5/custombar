@@ -16,6 +16,7 @@ fi
 pkill -x CustomBar || true
 mkdir -p "$HOME/Applications"
 rm -rf "$HOME/Applications/CustomBar.app"
-cp -R "build/CustomBar.app" "$HOME/Applications/"
+mv "build/CustomBar.app" "$HOME/Applications/"   # moved, so there is only ever one copy
+rm -rf build
 open "$HOME/Applications/CustomBar.app"
 echo "Installed in ~/Applications. Look at your Touch Bar, then make it yours in the window that opens."
